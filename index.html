@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mario Literasi Prasekolah</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    <style>
+        @font-face {
+            font-family: 'GlacialIndifference';
+            src: url('fonts/GlacialIndifference-Regular.ttf'); /* Pastikan file ada di folder fonts */
+        }
+        body { margin: 0; background: #000; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
+        canvas { border: 2px solid #fff; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+    </style>
+</head>
+<body>
+
+<script>
+// Konfigurasi Game (1920 x 1020 px)
+const config = {
+    type: Phaser.AUTO,
+    width: 1920,
+    height: 1020,
+    backgroundColor: '#87CEEB',
+    parent: 'game-container',
+    physics: {
+        default: 'arcade',
+        arcade: { gravity: { y: 0 }, debug: false }
+    },
+    scene: { preload: preload, create: create, update: update }
+};
+
+const game = new Phaser.Game(config);
+
+let currentLevel = 0;
+let stars = 0;
+let mario;
+let bullets;
+let targets;
+let questionImage;
+let scoreText;
+
+// Data Soalan (10 Soalan)
+const quizData = [
+    { img: 'ayam', correct: 'a', options: ['a', 'o', 'u'] },
+    { img: 'bola', correct: 'b', options: ['b', 'd', 'p'] },
+    { img: 'ikan', correct: 'i', options: ['i', 'l', 't'] },
+    { img: 'mata', correct: 'm', options: ['m', 'n', 'w'] },
+    { img: 'ular', correct: 'u', options: ['u', 'n', 'v'] },
+    { img: 'gajah', correct: 'g', options: ['g', 'j', 'y'] },
+    { img: 'roti', correct: 'r', options: ['r', 'n', 'm'] },
+    { img: 'satu', correct: 's', options: ['s', 'c', 'e'] },
+    { img: 'tali', correct: 't', options: ['t', 'f', 'k'] },
+    { img: 'zip', correct: 'z', options: ['z', 'n', 'x'] }
+];
+
+function preload() {
+    // Latar Belakang & UI
+    this.load.image('bg', 'assets/mario_forest_bg.png');
+    this.load.image('mario', 'assets/mario_shooter.png');
+    this.load.image('bullet', 'assets/fireball.png');
+    this.load.image('star', 'assets/star.png');
+    this.load.image('homeBtn', 'assets/home_icon.png');
+    this.load.image('skipBtn', 'assets/skip_icon.png');
+
+    // Gambar Soalan (Gantikan dengan path sebenar)
+    quizData.forEach(data => {
+        this.load.image(data.img, `assets/images/${data.img}.png`);
+    });
+
+    // Audio
+    this.load.audio('bgMusic', 'assets/audio/bg_cheerful.mp3');
+    this.load.audio('correctSfx', 'assets/audio/correct.mp3');
+    this.load.audio('shootSfx', 'assets/audio/shoot.mp3');
+}
+
+function create() {
+    // 1. Latar Belakang
+    this.add.image(960, 510, 'bg').setDisplaySize(1920, 1020);
+
+    // 2. Mario
+    mario = this.physics.add.sprite(200, 800, 'mario').setScale(0.8);
+    mario.setCollideWorldBounds(true);
+
+    // 3. UI - Home & Skip
+    let btnHome = this.add.image(100, 100, 'homeBtn').setInteractive();
+    btnHome.on('pointerdown', () => location.reload());
+
+    let btnSkip = this.add.image(1820, 100, 'skipBtn').setInteractive();
+    btnSkip.on('pointerdown', () => nextLevel.call(this));
+
+    // 4. Score / Bintang
+    scoreText = this.add.text(850, 50, 'Bintang: 0', { 
+        fontSize: '48px', fill: '#FFF', fontFamily: 'GlacialIndifference' 
+    });
+
+    // 5. Kumpulan Peluru & Target
+    bullets = this.physics.add.group();
+    targets = this.physics.add.group();
+
+    // 6. Collision Logic
+    this.physics.add.overlap(bullets, targets, handleHit, null, this);
+
+    // Muat Level Pertama
+    loadLevel.call(this);
+
+    // Input Tembakan
+    this.input.on('pointerdown', (pointer) => {
+        shootBullet.call(this, pointer);
+    });
+}
+
+function loadLevel() {
+    if (currentLevel >= quizData.length) {
+        showWinScreen.call(this);
+        return;
+    }
+
+    // Bersihkan target lama
+    targets.clear(true, true);
+
+    let data = quizData[currentLevel];
+
+    // Papar Gambar Soalan di tengah
+    if (questionImage) questionImage.destroy();
+    questionImage = this.add.image(960, 400, data.img).setScale(1.2);
+
+    // Papar Pilihan Huruf (Belon)
+    data.options.forEach((letter, index) => {
+        let xPos = 1400;
+        let yPos = 300 + (index * 250);
+        
+        let container = this.add.container(xPos, yPos);
+        let bubble = this.add.circle(0, 0, 80, 0xffffff).setStrokeStyle(4, 0x000000);
+        
+        // Font Glacial Indifference digunakan di sini
+        let text = this.add.text(-20, -40, letter, { 
+            fontSize: '80px', 
+            fill: '#000', 
+            fontFamily: 'GlacialIndifference' 
+        });
+
+        container.add([bubble, text]);
+        container.setSize(160, 160);
+        this.physics.world.enable(container);
+        
+        container.letterValue = letter;
+        targets.add(container);
+
+        // Animasi terapung sedikit
+        this.tweens.add({
+            targets: container,
+            y: yPos - 20,
+            duration: 1500,
+            yoyo: true,
+            repeat: -1
+        });
+    });
+}
+
+function shootBullet(pointer) {
+    let bullet = bullets.create(mario.x + 50, mario.y, 'bullet');
+    this.physics.moveTo(bullet, pointer.x, pointer.y, 800);
+    this.sound.play('shootSfx');
+}
+
+function handleHit(bullet, targetContainer) {
+    bullet.destroy();
+    let selectedLetter = targetContainer.letterValue;
+    let correctLetter = quizData[currentLevel].correct;
+
+    if (selectedLetter === correctLetter) {
+        stars++;
+        scoreText.setText('Bintang: ' + stars);
+        this.sound.play('correctSfx');
+        
+        // Efek sebelum ke level seterusnya
+        targetContainer.destroy();
+        nextLevel.call(this);
+    } else {
+        // Efek jika salah
+        this.cameras.main.shake(200, 0.01);
+    }
+}
+
+function nextLevel() {
+    currentLevel++;
+    loadLevel.call(this);
+}
+
+function showWinScreen() {
+    this.add.rectangle(960, 510, 1920, 1020, 0x000000, 0.8);
+    this.add.text(650, 400, 'TAHNIAH! ANDA HEBAT!', { 
+        fontSize: '100px', fill: '#FFD700', fontFamily: 'GlacialIndifference' 
+    });
+    this.add.image(960, 650, 'star').setScale(2);
+    this.add.text(850, 800, `Bintang: ${stars}`, { fontSize: '64px', fill: '#FFF' });
+}
+
+function update() {
+    // Mario sentiasa memandang arah mouse
+    let angle = Phaser.Math.Angle.Between(mario.x, mario.y, this.input.x, this.input.y);
+    mario.setRotation(angle);
+}
+
+</script>
+
+</body>
+</html>
